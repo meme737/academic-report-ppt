@@ -355,6 +355,82 @@ tf.paragraphs[0].font.color.rgb = RGBColor(0x99, 0x99, 0x99)
 - [ ] HTML PPT：`node validate-swiss-deck.mjs` 通过
 - [ ] 合照位置预留（PPTX + HTML 双版本）
 
+## Phase 8: 个人照片添加
+
+### 8.1 添加到 .doc 附件附图区
+
+```python
+# python-docx 的 add_picture() 始终加在文档末尾
+# 附件附图区本身在文档末尾，直接添加即可
+doc.add_picture('个人照片.jpg', width=Inches(3.5))
+doc.paragraphs[-1].alignment = 1  # 居中
+
+# 添加图注
+cap = doc.add_paragraph('附图 现场照片（本人）')
+cap.alignment = 1
+```
+
+### 8.2 添加到 PPTX 封面
+
+```python
+from pptx.util import Inches, Pt, Emu
+
+slide = prs.slides[0]  # 封面页
+pic_w = Emu(1371600)    # ~1.44 inches
+pic_h = Emu(1828800)    # ~1.92 inches (3:4 portrait)
+pic_x = Emu(5669280)    # 右侧
+pic_y = Emu(4572000)    # 下方，避开标题区
+slide.shapes.add_picture('个人照片.jpg', pic_x, pic_y, pic_w, pic_h)
+```
+
+## Phase 9: 英文文献 PDF 下载
+
+### 9.1 按出版社选择策略
+
+| 出版社 | 策略 | 成功率 |
+|--------|------|--------|
+| **MDPI** (Water, Sustainability 等) | CDN 直链 `mdpi-res.com/d_attachment/...` | 高 |
+| **Elsevier** (Water Research 等) | 通常付费墙，需 Sci-Hub | 低 |
+| **IWA Publishing** | JS 渲染页面，curl 无法直取 | 低 |
+| **Springer** | 部分开放获取 | 中 |
+
+### 9.2 MDPI CDN 下载（推荐优先使用）
+
+```bash
+# MDPI 论文 [2]: Water, 2023, 15(7):1317
+curl -L -H "User-Agent: Mozilla/5.0" \
+  -H "Accept: application/pdf" \
+  -H "Referer: https://www.mdpi.com/2073-4441/15/7/1317" \
+  -o "ref2.pdf" \
+  "https://mdpi-res.com/d_attachment/water/water-15-01317/article_deploy/water-15-01317.pdf"
+```
+
+### 9.3 Semantic Scholar API 辅助
+
+```bash
+# 查开放获取 PDF 地址
+curl -s "https://api.semanticscholar.org/graph/v1/paper/DOI:10.3390/w15071317?fields=title,openAccessPdf"
+# 返回 openAccessPdf.url — 直接可用
+```
+
+### 9.4 无法下载时的替代
+
+若某篇文献无法下载（如 IWA 反爬），从参考文献列表中选另一篇同主题的 MDPI 开放获取论文替代，并向用户说明替换原因。
+
+## Phase 10: 参考文献附件页
+
+按要求「附件附图包括最主要的两篇英文参考文献原文」：
+
+```python
+# 在文档末尾加分页 + 附页标题 + 完整题录 + 摘要 + PDF 路径提示
+doc.add_page_break()
+# 居中标题 "附件一：英文参考文献原文 [2]"
+# 正文：完整引用格式、DOI、摘要
+# 提示：「PDF 文件见同目录下 xxx.pdf，以 A4 纸 2 页/张打印附后」
+```
+
+**⚠️ 去重检查：** 多次编辑同一 .docx 时，附件页可能被重复添加。最终保存前必须检查"附件一"等关键词是否出现超过 1 次。
+
 ## 常见错误速查
 
 | 错误 | 原因 | 解决 |
@@ -368,31 +444,30 @@ tf.paragraphs[0].font.color.rgb = RGBColor(0x99, 0x99, 0x99)
 | Swiss 校验 `data-layout` 报错 | section 缺少布局属性 | 每个 `<section>` 加 `data-layout="SXX"` |
 | frame-img 报错 `r-21x9` | Swiss 对图片容器的严格要求 | 移除 `frame-img` 类，用内联 style |
 | Python 3.15 安装 pillow/lxml 失败 | 3.15 beta 无预编译轮子 | 固定用 Python 3.12（Astral uv） |
-| 格式化后 Word 无法打开 .docx | 用了 `a:rFonts` 而非 `w:rFonts` | Word 用 `w:` 命名空间，PPTX 才是 `a:` |
-| 东亚字体设置后 Word 报错 | `etree.SubElement` 产生无效 XML | 用 `OxmlElement('w:rFonts')` + `rPr.insert(0, ...)` |
+| 格式化后 Word 无法打开 .docx | 用了 `a:rFonts`(DrawingML) 而非 `w:rFonts`(WordML) | Word 用 `w:` 命名空间 + `OxmlElement` |
+| Word COM 报「文件已在别处打开」 | 上次 COM 未释放或 Explorer 预览锁定 | `taskkill /F /IM WINWORD.EXE` 后重试 |
+| 附件页出现两次 | 多个脚本重复修改同一 .docx | 最终保存前搜索"附件一"做去重检查 |
+| PowerShell 中文路径乱码 | bash 解释 `$` + 中文编码冲突 | 写 .ps1 文件而非 inline；或用 Python 替代 |
+| Bing 下载的 PDF 只有几 KB | URL 被重定向到 HTML 页 | 检查 Content-Type；或换 Semantic Scholar API 取真实 PDF URL |
 
 ## 项目文件结构参考
 
 ```
 实习报告/
-├── 2025级实习报告.doc          # 最终交付物（原地编辑）
-├── 2025级实习报告_原始备份.doc   # 原始模板备份
-├── _work.docx                  # 编辑中间文件（可删）
-├── _fill_report.py             # 填充脚本（用完可删）
-├── pylibs/                     # 本地 pip 包
-├── 素材/                        # 用户提供的源文件
-│   ├── 行程.txt
-│   ├── 技术说明.docx
+├── 2025级实习报告.doc              # 最终交付物
+├── 2025级实习报告_原始备份.doc       # 原始模板备份
+├── 唐英睿.jpg                       # 个人照片
+├── _ref2_Hu_2023.pdf               # 英文文献原文 [2]
+├── _ref5_Stefanidis_2019.pdf       # 英文文献原文 [5]
+├── pylibs/                         # 本地 pip 包
+├── 素材/                            # 用户提供的源文件
+│   ├── 行程.txt / 技术说明.docx / 要求.docx
 │   └── 工艺流程.jpg
 └── ppt/
-    ├── index.html              # HTML 网页版 PPT
-    ├── 工程项目分析讲解.pptx    # 提交版 PPTX
-    ├── assets/
-    │   └── motion.min.js      # 动效库（离线回退）
-    └── images/                 # 下载的配图
-        ├── 01-wwtp-plant-1.jpg
-        ├── 02-aeration-1.jpg
-        └── ...
+    ├── index.html                  # HTML 网页版 PPT
+    ├── 工程项目分析讲解.pptx        # 提交版 PPTX
+    ├── assets/motion.min.js        # 动效库（离线回退）
+    └── images/                     # 下载的配图
 ```
 
 ## 交付后提醒用户
@@ -400,7 +475,9 @@ tf.paragraphs[0].font.color.rgb = RGBColor(0x99, 0x99, 0x99)
 即使全部自动生成完毕，也必须提醒用户：
 
 1. **手动核对所有数据和参数**（模型可能写错数字）
-2. **补充合照**到 PPTX 和 HTML 两个版本
-3. **英文论文 PDF 附件**需手动下载（通过 DOI → sci-hub 或学校图书馆）
-4. **个人照片**需手动插入文档附录
-5. **在 Word 中通读全文**，检查格式和内容准确性
+2. **补充合照**到 PPTX 和 HTML 两个版本（如有）
+3. **英文论文 PDF 打印**：以「每 A4 纸 2 页」形式打印，附报告最后装订
+4. **个人照片**：确认已嵌入 .doc 和 PPTX 合适位置
+5. **文件改名**：若旧文件被进程锁定无法覆盖，新文件带 `_完整` 后缀，需手动改名替换
+6. **在 Word 中通读全文**，检查格式和内容准确性
+7. **参考文献一致性**：附件中的 PDF 必须与正文引用的文献编号一致
