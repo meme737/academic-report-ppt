@@ -115,19 +115,24 @@ def insert_paragraph_after(anchor_paragraph, text, style=None, font_name=None):
 
 ### 2.2 设置中文字体（宋体/黑体）
 
-python-docx 的 `run.font.name` **只设置西文字体**，东亚字体必须通过 XML：
+python-docx 的 `run.font.name` **只设置西文字体**，东亚字体必须通过 XML。
+⚠️ **必须用 `w:rFonts`（WordprocessingML），不能用 `a:rFonts`（DrawingML）——后者会导致 Word 无法打开文件！**
 
 ```python
+from docx.oxml import OxmlElement
+
 def set_font(run, western='Times New Roman', eastern='宋体', size=None):
     rPr = run._r.get_or_add_rPr()  # 注意：._r 不是 .r
-    rFonts = rPr.find(qn('a:rFonts'))
-    if rFonts is None:
-        rFonts = etree.SubElement(rPr, qn('a:rFonts'))
-        rPr.insert(0, rFonts)
-    rFonts.set('eastAsia', eastern)
+    # 先移除已有的 w:rFonts 避免重复
+    for old in rPr.findall(qn('w:rFonts')):
+        rPr.remove(old)
+    # ⚠️ 用 OxmlElement('w:rFonts')，不是 etree.SubElement
+    rFonts = OxmlElement('w:rFonts')
+    rFonts.set(qn('w:eastAsia'), eastern)
     if western:
-        rFonts.set('ascii', western)
-        rFonts.set('hAnsi', western)
+        rFonts.set(qn('w:ascii'), western)
+        rFonts.set(qn('w:hAnsi'), western)
+    rPr.insert(0, rFonts)
     if size:
         run.font.size = size
 ```
@@ -363,6 +368,8 @@ tf.paragraphs[0].font.color.rgb = RGBColor(0x99, 0x99, 0x99)
 | Swiss 校验 `data-layout` 报错 | section 缺少布局属性 | 每个 `<section>` 加 `data-layout="SXX"` |
 | frame-img 报错 `r-21x9` | Swiss 对图片容器的严格要求 | 移除 `frame-img` 类，用内联 style |
 | Python 3.15 安装 pillow/lxml 失败 | 3.15 beta 无预编译轮子 | 固定用 Python 3.12（Astral uv） |
+| 格式化后 Word 无法打开 .docx | 用了 `a:rFonts` 而非 `w:rFonts` | Word 用 `w:` 命名空间，PPTX 才是 `a:` |
+| 东亚字体设置后 Word 报错 | `etree.SubElement` 产生无效 XML | 用 `OxmlElement('w:rFonts')` + `rPr.insert(0, ...)` |
 
 ## 项目文件结构参考
 
